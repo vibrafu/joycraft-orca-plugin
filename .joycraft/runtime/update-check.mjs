@@ -1,0 +1,218 @@
+#!/usr/bin/env node
+// Daily check for a newer Joycraft. Prints nothing unless there is something to say,
+// and never fails a session. A release the user only needs to hear about prints one
+// plain line, then stays quiet about that version for seven days. An automatic update
+// or a migration prints JSON for the flow in references/update.md. The one request reads the public package document
+// (every version's metadata, about 25 KB compressed), never project data.
+import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const registry = 'https://registry.npmjs.org/joycraft';
+const changelog = 'https://github.com/maksutovic/joycraft/blob/main/CHANGELOG.md';
+const listed = 5;
+const day = 24 * 60 * 60 * 1000;
+const retryAfter = 60 * 60 * 1000;
+const snoozeFor = 7 * day;
+const lockFor = 10_000;
+const deadline = 2_000;
+const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const policies = ['notify', 'auto-safe', 'off'];
+
+const readJson = path => {
+  try {
+    const value = JSON.parse(readFileSync(path, 'utf8'));
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+};
+
+/**
+ * Where settings, snooze and cache live: the same project folder in the repo's main
+ * checkout when root is in a linked worktree and Joycraft is installed there, else root.
+ */
+export function sharedRoot(root) {
+  try {
+    const listing = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: deadline });
+    const listed = [...listing.matchAll(/^worktree (.+)$/gm)].map(match => match[1]);
+    if (!listed.length || !existsSync(listed[0])) return root;
+    const trees = listed.filter(path => existsSync(path)).map(path => realpathSync(path));
+    const here = realpathSync(root);
+    const own = trees.filter(tree => here === tree || here.startsWith(`${tree}${sep}`)).sort((a, b) => b.length - a.length)[0];
+    if (!own || own === trees[0]) return root;
+    const counterpart = join(trees[0], relative(own, here));
+    if (existsSync(join(counterpart, '.joycraft', 'installation.json'))) return counterpart;
+  } catch { /* not a Git repo */ }
+  return root;
+}
+
+/** Return the path of a file in base's .joycraft/local, or null when a parent is a link. */
+function localPath(base, name) {
+  let current = resolve(base);
+  for (const part of ['.joycraft', 'local']) {
+    current = join(current, part);
+    try { if (!lstatSync(current).isDirectory()) return null; }
+    catch (error) {
+      if (error.code !== 'ENOENT') return null;
+      mkdirSync(current);
+    }
+  }
+  return join(current, name);
+}
+
+function writeLocal(root, name, value) {
+  const path = localPath(root, name);
+  if (!path) return false;
+  const temporary = `${path}.${process.pid}`;
+  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`);
+  renameSync(temporary, path);
+  return true;
+}
+
+export function isNewer(candidate, installed) {
+  const a = candidate.match(stable), b = installed.match(stable);
+  if (!a || !b) return false;
+  for (let i = 1; i <= 3; i += 1) if (BigInt(a[i]) !== BigInt(b[i])) return BigInt(a[i]) > BigInt(b[i]);
+  return false;
+}
+
+export function updateKind(latest, installed) {
+  const [major, minor] = latest.split('.'), [fromMajor, fromMinor] = installed.split('.');
+  if (BigInt(major) !== BigInt(fromMajor)) return 'migration';
+  return BigInt(minor) === BigInt(fromMinor) ? 'patch' : 'minor';
+}
+const oneLine = value => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+
+function holdLock(root) {
+  const path = localPath(root, 'update-check.lock');
+  if (!path) return null;
+  try { if (Date.now() - statSync(path).mtimeMs > lockFor) unlinkSync(path); } catch { /* no lock yet */ }
+  try { closeSync(openSync(path, 'wx')); return () => { try { unlinkSync(path); } catch { /* already gone */ } }; }
+  catch { return null; }
+}
+
+/** One network read per day; concurrent sessions and failures fall back to the cache. */
+async function latestRelease(root, { fetcher, now }) {
+  const cachePath = localPath(root, 'update-check.json');
+  if (!cachePath) return null;
+  const cache = readJson(cachePath);
+  if (typeof cache.fetchedAt === 'number' && now - cache.fetchedAt < day) return cache;
+  if (typeof cache.failedAt === 'number' && now - cache.failedAt < retryAfter) return cache;
+  const release = holdLock(root);
+  if (!release) return cache;
+  try {
+    const response = await fetcher(registry, { signal: AbortSignal.timeout(deadline), headers: { accept: 'application/json' } });
+    if (!response.ok) throw new Error(`registry ${response.status}`);
+    const packument = await response.json();
+    const version = packument?.['dist-tags']?.latest;
+    const versions = packument?.versions;
+    if (typeof version !== 'string' || !stable.test(version) || !versions || typeof versions !== 'object' || !versions[version]) throw new Error('not a stable release');
+    const notesOf = key => versions[key]?.joycraft?.release === key ? versions[key].joycraft : {};
+    const releases = Object.keys(versions)
+      .filter(key => stable.test(key) && !isNewer(key, version))
+      .sort((a, b) => isNewer(a, b) ? 1 : isNewer(b, a) ? -1 : 0)
+      .map(key => ({ version: key, summary: oneLine(notesOf(key).summary) }));
+    const notes = notesOf(version);
+    const fresh = { fetchedAt: now, version, summary: oneLine(notes.summary), autoSafeEligible: notes.autoSafeEligible === true, releases };
+    writeLocal(root, 'update-check.json', fresh);
+    return fresh;
+  } catch {
+    writeLocal(root, 'update-check.json', { ...cache, failedAt: now });
+    return cache;
+  } finally { release(); }
+}
+
+export async function check(root, { fetcher = fetch, now = Date.now(), base = sharedRoot(root) } = {}) {
+  const installed = readJson(join(root, '.joycraft/installation.json')).joycraft;
+  if (typeof installed !== 'string' || !stable.test(installed)) return null;
+  const { update, snoozes } = updateSettings(root, base);
+  const policy = policies.includes(update.policy) ? update.policy : 'notify';
+  if (policy === 'off') return null;
+  const cache = await latestRelease(base, { fetcher, now });
+  const latest = cache?.version;
+  if (typeof latest !== 'string' || !isNewer(latest, installed)) return null;
+  if (snoozes.some(snoozed => snoozed?.version === latest && now < snoozed.until)) return null;
+  const kind = updateKind(latest, installed);
+  const summary = cache.summary || 'See the changelog for what changed.';
+  if (update.pin === true) return { action: 'note', installed, latest, kind, message: `Joycraft ${latest} is available. This project stays on ${installed} by choice.` };
+  const releases = sinceInstalled(cache, installed, latest);
+  const action = policy === 'auto-safe' && kind === 'patch' && cache.autoSafeEligible === true ? 'apply' : 'ask';
+  return { action, installed, latest, kind, summary, releases, changelog, message: `Joycraft ${latest} is available (you have ${installed}; ${kind}). ${describe(releases)} Changelog: ${changelog}` };
+}
+
+/** Releases after the installed one up to latest, newest first. A cache from before release lists holds only latest. */
+function sinceInstalled(cache, installed, latest) {
+  const known = Array.isArray(cache.releases) ? cache.releases : [{ version: latest, summary: cache.summary }];
+  return known
+    .filter(entry => typeof entry?.version === 'string' && stable.test(entry.version) && isNewer(entry.version, installed) && !isNewer(entry.version, latest))
+    .map(entry => ({ version: entry.version, summary: oneLine(entry.summary) }))
+    .reverse();
+}
+
+function describe(releases) {
+  const shown = releases.slice(0, listed).map(entry => `${entry.version}: ${entry.summary || 'no summary.'}`.replace(/([^.!?])$/, '$1.'));
+  const more = releases.length - shown.length;
+  return `${shown.join(' ')}${more > 0 ? ` and ${more} more.` : ''}`;
+}
+
+/**
+ * The update settings for root. Every write goes to base's file and changes one key there.
+ * A linked worktree's own file is only read: it supplies each key that base's file does
+ * not set, and a snooze in either file holds. So a write changes the key it sets and no other.
+ */
+function updateSettings(root, base) {
+  const { update: shared = {} } = readJson(join(base, '.joycraft/local/preferences.json'));
+  if (base === root) return { update: shared, snoozes: [shared?.snoozed] };
+  const { update: own = {} } = readJson(join(root, '.joycraft/local/preferences.json'));
+  return { update: { ...own, ...shared }, snoozes: [shared?.snoozed, own?.snoozed] };
+}
+
+function savePreference(root, change) {
+  const path = localPath(root, 'preferences.json');
+  if (!path) throw new Error('.joycraft/local is not a plain directory');
+  const preferences = readJson(path);
+  return writeLocal(root, 'preferences.json', { ...preferences, update: change(preferences.update ?? {}) });
+}
+
+export const snooze = (root, version, now = Date.now(), base = sharedRoot(root)) => {
+  if (!stable.test(version ?? '')) throw new Error('Snooze needs a version');
+  return savePreference(base, update => ({ ...update, snoozed: { version, until: now + snoozeFor } }));
+};
+
+export const setPolicy = (root, policy) => {
+  if (!policies.includes(policy)) throw new Error(`Policy must be one of: ${policies.join(', ')}`);
+  return savePreference(sharedRoot(root), update => ({ ...update, policy }));
+};
+
+export const setPin = (root, pin) => savePreference(sharedRoot(root), update => ({ ...update, pin }));
+
+/** The one line for a release the user only needs to hear about; null when the JSON flow applies. */
+export function notice(result) {
+  if (!result || result.action === 'apply' || result.kind === 'migration') return null;
+  if (result.action === 'note') return result.message;
+  return `Joycraft ${result.latest} is available (you have ${result.installed}). Say "update Joycraft" to update, or "no Joycraft updates" to turn this off.`;
+}
+
+export async function main(argv, root = process.cwd(), options = {}) {
+  const [command = 'check', value] = argv;
+  if (command === 'check') {
+    let result = null;
+    const base = sharedRoot(root);
+    try { result = await check(root, { ...options, base }); } catch { /* a version check never stops a session */ }
+    const line = notice(result);
+    if (line) {
+      console.log(line);
+      try { snooze(root, result.latest, options.now ?? Date.now(), base); } catch { /* the line still showed */ }
+    } else if (result) console.log(JSON.stringify(result, null, 2));
+    return result;
+  }
+  if (command === 'snooze') return snooze(root, value);
+  if (command === 'policy') return setPolicy(root, value);
+  if (command === 'pin') return setPin(root, true);
+  if (command === 'unpin') return setPin(root, false);
+  throw new Error('Use check, snooze <version>, policy notify|auto-safe|off, pin or unpin');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main(process.argv.slice(2)).catch(error => { console.error(`Update check stopped: ${error.message}`); process.exitCode = 1; });
+}

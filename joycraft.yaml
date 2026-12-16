@@ -1,0 +1,11 @@
+# joycraft.yaml: project settings for Joycraft. This file is yours; Joycraft only
+# reads it. Every setting is optional; delete what you do not change.
+
+paths:
+  features: docs/features   # working briefs and specs (not current knowledge)
+  archive: docs/archive     # finished features (history)
+  context: docs/context     # current project knowledge
+
+cleanup:
+  impact: []
+  entryWords: 2500
