@@ -349,12 +349,12 @@ test('renders enrichment failure banner without losing fast snapshot and renders
   await panel.post('joycraft.updated', {
     ...sampleActiveSnapshot(),
     statusKind: 'not-joycraft',
-    statusLabel: 'Not a Joycraft workspace',
-    statusDetail: 'No .joycraft folder or joycraft.yaml found.',
+    statusLabel: 'Not a Joycraft project',
+    statusDetail: 'No .joycraft/ folder found in this project.',
     features: [],
     archived: []
   })
-  assert.ok(panel.find({ type: 'Badge', text: 'Not a Joycraft workspace' }))
+  assert.ok(panel.find({ type: 'Badge', text: 'Not a Joycraft project' }))
 
   await panel.post('joycraft.updated', {
     ...sampleActiveSnapshot(),

@@ -267,8 +267,8 @@ const disagreementSnapshot: WorkspaceSnapshot = {
 const notJoycraftSnapshot: WorkspaceSnapshot = {
   ...activeSnapshot,
   statusKind: 'not-joycraft',
-  statusLabel: 'Not a Joycraft workspace',
-  statusDetail: 'No .joycraft/ folder found in this workspace.',
+  statusLabel: 'Not a Joycraft project',
+  statusDetail: 'No .joycraft/ folder found in this project.',
   configPath: null,
   features: [],
   archived: [],
