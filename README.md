@@ -24,9 +24,9 @@ Sidebar plugin for [Orca](https://www.onorca.dev/) to inspect [Joycraft](https:/
 - On-demand doc cleanup check button
 
 ### Lightweight lifecycle
-- Watches local Joycraft files only while panel is open
+- Watches local Joycraft files and workspace switches only while panel is open
 - Stops file watchers and artifact servers on workspace switch or panel close
-- No status bar item — worker sleeps when idle
+- Zero background worker wakeups when panel is closed; worker sleeps when idle
 
 ## Requirements
 

@@ -194,7 +194,7 @@ export type WorkspaceSnapshot = {
 declare module 'orca' {
   interface PluginRequests {
     'joycraft.snapshot': {
-      input?: { watch?: boolean }
+      input?: { watch?: boolean; workspaceId?: string | null }
       output: WorkspaceSnapshot
     }
     'joycraft.enrich': {

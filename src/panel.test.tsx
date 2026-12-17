@@ -372,3 +372,58 @@ test('renders enrichment failure banner without losing fast snapshot and renders
   assert.deepEqual(panel.warnings, [])
   assert.deepEqual(panel.refusals, [])
 })
+
+test('panel retries once on transient worker activation error and refreshes only when workspaceId changes', async () => {
+  let snapshotCalls = 0
+  const host = mockHost({
+    capabilities: ['workspace:read', 'workspace:write'],
+    requests: {
+      'joycraft.snapshot': (input: unknown) => {
+        snapshotCalls += 1
+        if (snapshotCalls === 1) {
+          throw new Error('host did not answer')
+        }
+        const wsId = (input as { workspaceId?: string } | undefined)?.workspaceId ?? 'ws-1'
+        return {
+          ...sampleActiveSnapshot(),
+          workspaceId: wsId,
+          workspaceName: wsId === 'ws-2' ? 'second-repo' : 'first-repo'
+        }
+      },
+      'joycraft.watch.stop': { ok: true }
+    }
+  })
+
+  panel = await mount(panelModule, { host, persisted: { plugin: { activeTab: 'features' } } })
+  // Wait for the 300ms retry backoff to fire and settle
+  await new Promise((resolve) => setTimeout(resolve, 350))
+  await panel.settled()
+  // First attempt failed with transient error; automatic retry succeeded
+  assert.equal(snapshotCalls, 2)
+  assert.ok(panel.find({ type: 'Text', text: /first-repo/ }))
+  assert.equal(panel.find({ type: 'Callout', text: /Joycraft error/ }), null)
+
+  // Initial workspace.changed for same workspaceId and terminal-only updates do not re-fetch
+  await panel.emit('workspace.changed', {
+    context: { workspaceId: 'ws-1', branch: 'main', displayName: 'first-repo', terminals: [] }
+  })
+  await panel.emit('workspace.changed', {
+    context: {
+      workspaceId: 'ws-1',
+      branch: 'main',
+      displayName: 'first-repo',
+      terminals: [{ id: 't1', title: 'bash' }]
+    }
+  })
+  assert.equal(snapshotCalls, 2)
+
+  // Actual workspace switch triggers a fresh snapshot
+  await panel.emit('workspace.changed', {
+    context: { workspaceId: 'ws-2', branch: 'main', displayName: 'second-repo', terminals: [] }
+  })
+  assert.equal(snapshotCalls, 3)
+  assert.ok(panel.find({ type: 'Text', text: /second-repo/ }))
+  assert.deepEqual(panel.errors, [])
+  assert.deepEqual(panel.warnings, [])
+  assert.deepEqual(panel.refusals, [])
+})

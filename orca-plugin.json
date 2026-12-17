@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "joycraft-orca",
   "name": "Joycraft",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Inspect Joycraft feature briefs, open decisions, spec queues, Context Map links, and workspace health in Orca.",
   "author": {
     "name": "vibrafu",
@@ -41,11 +41,6 @@
         },
         "entry": "src/panel.tsx",
         "ui": "components"
-      }
-    ],
-    "events": [
-      {
-        "on": "workspace.changed"
       }
     ]
   },

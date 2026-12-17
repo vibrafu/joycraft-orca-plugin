@@ -20,11 +20,11 @@ Inspect Joycraft workspaces without leaving Orca:
   - Minimal capabilities: `workspace:read`, `workspace:write`
   - Custom `JC` stroke icon
 - **Worker & loaders:**
-  - [src/worker.ts](../../src/worker.ts) — Panel RPC handlers, `workspace.changed` listener, debounced file watcher
+  - [src/worker.ts](../../src/worker.ts) — Panel RPC handlers and debounced local file watcher (wakes only when panel calls it)
   - [src/joycraft.ts](../../src/joycraft.ts) — Fast direct filesystem reads plus async Joycraft CLI enrichment
   - [src/artifact-server.ts](../../src/artifact-server.ts) — Manages `cli.mjs serve` child processes with `SIGKILL` shutdown cleanup
 - **UI & verification:**
-  - [src/panel.tsx](../../src/panel.tsx) — Three-tab native Orca components panel
+  - [src/panel.tsx](../../src/panel.tsx) — Three-tab native Orca components panel with panel-scoped `workspace.changed` subscription and transient retry
   - [src/panel.check.ts](../../src/panel.check.ts) — Five headless render check scenarios
 
 ## Run and look

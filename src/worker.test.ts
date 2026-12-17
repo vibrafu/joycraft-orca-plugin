@@ -94,7 +94,7 @@ test('snapshots local Joycraft workspace and opens files via editor.open', async
   assert.deepEqual(activeWorker.refusals, [])
 })
 
-test('reports remote workspace as unsupported and reacts to workspace.changed', async () => {
+test('reports remote workspace as unsupported and switches cleanly on snapshot workspaceId', async () => {
   const root = createJoycraftFixture()
   const host = mockHost({
     capabilities: ['workspace:read', 'workspace:write'],
@@ -133,25 +133,17 @@ test('reports remote workspace as unsupported and reacts to workspace.changed', 
   const remoteSnap = await activeWorker.request('joycraft.snapshot', { watch: false })
   assert.equal(remoteSnap.statusKind, 'remote-unsupported')
 
-  await activeWorker.emit('workspace.changed', {
-    context: {
-      workspaceId: 'ws-local',
-      branch: 'main',
-      displayName: 'local-box',
-      terminals: []
-    }
+  const localSnap = await activeWorker.request('joycraft.snapshot', {
+    watch: false,
+    workspaceId: 'ws-local'
   })
-
-  const updatedPosts = activeWorker.posts.filter((p) => p.event === 'joycraft.updated')
-  assert.ok(updatedPosts.length >= 1)
-  const latest = updatedPosts.at(-1)!.payload as { statusKind: string }
-  assert.equal(latest.statusKind, 'active')
+  assert.equal(localSnap.statusKind, 'active')
+  assert.equal(localSnap.workspaceId, 'ws-local')
   assert.deepEqual(activeWorker.refusals, [])
 })
 
-test('watch.stop prevents workspace.changed from scanning or posting while panel is closed', async () => {
+test('watch.stop stops watchers cleanly without errors', async () => {
   const rootA = createJoycraftFixture()
-  const rootB = createJoycraftFixture()
   const host = mockHost({
     capabilities: ['workspace:read', 'workspace:write'],
     results: {
@@ -163,8 +155,7 @@ test('watch.stop prevents workspace.changed from scanning or posting while panel
       },
       'workspace.list': {
         workspaces: [
-          { id: 'ws-a', kind: 'folder', name: 'repo-a', path: rootA, branch: 'main', hostId: 'local' },
-          { id: 'ws-b', kind: 'folder', name: 'repo-b', path: rootB, branch: 'main', hostId: 'local' }
+          { id: 'ws-a', kind: 'folder', name: 'repo-a', path: rootA, branch: 'main', hostId: 'local' }
         ],
         truncated: false
       }
@@ -175,13 +166,6 @@ test('watch.stop prevents workspace.changed from scanning or posting while panel
   await activeWorker.request('joycraft.snapshot', { watch: true })
   const stopRes = await activeWorker.request('joycraft.watch.stop', { reason: 'panel-closed' })
   assert.equal(stopRes.ok, true)
-
-  const postsBefore = activeWorker.posts.filter((p) => p.event === 'joycraft.updated').length
-  await activeWorker.emit('workspace.changed', {
-    context: { workspaceId: 'ws-b', branch: 'main', displayName: 'repo-b', terminals: [] }
-  })
-  const postsAfter = activeWorker.posts.filter((p) => p.event === 'joycraft.updated').length
-  assert.equal(postsAfter, postsBefore)
   assert.deepEqual(activeWorker.refusals, [])
 })
 
@@ -264,10 +248,13 @@ test('artifact start/stop, enrich, runCleanup, remote rejection, and workspace-s
   assert.equal(started.server.url, 'http://127.0.0.1:42999')
   assert.equal(started.activeServers.length, 1)
 
-  // Switching workspaces stops previous workspace's artifact server automatically
-  await activeWorker.emit('workspace.changed', {
-    context: { workspaceId: 'ws-b', branch: 'main', displayName: 'repo-b', terminals: [] }
+  // Switching workspaces via joycraft.snapshot stops previous workspace's artifact server automatically
+  const switchedSnap = await activeWorker.request('joycraft.snapshot', {
+    watch: false,
+    workspaceId: 'ws-b'
   })
+  assert.equal(switchedSnap.workspaceId, 'ws-b')
+  assert.equal(switchedSnap.activeServers.length, 0)
   const serverPosts = activeWorker.posts.filter((p) => p.event === 'joycraft.servers')
   const latestServers = serverPosts.at(-1)?.payload as { activeServers: unknown[] } | undefined
   assert.ok(latestServers)

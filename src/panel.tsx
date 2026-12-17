@@ -13,6 +13,7 @@ import {
   KeyValue,
   List,
   ListItem,
+  on,
   plugin,
   read,
   RelativeTime,
@@ -53,12 +54,44 @@ function formatError(err: unknown): string {
   return String(err)
 }
 
-async function loadWorkspace(options: { watch?: boolean } = {}): Promise<void> {
+function isTransientWorkerError(err: unknown): boolean {
+  const msg = formatError(err).toLowerCase()
+  return (
+    msg.includes('host did not answer') ||
+    msg.includes('activation was cancelled') ||
+    msg.includes('timeout') ||
+    msg.includes('unavailable')
+  )
+}
+
+async function requestSnapshotWithRetry(
+  input: { watch: boolean; workspaceId?: string | null },
+  seq: number
+): Promise<WorkspaceSnapshot> {
+  try {
+    return await plugin.request('joycraft.snapshot', input, { timeoutMs: 8_000 })
+  } catch (err) {
+    if (seq !== loadSeq || !isTransientWorkerError(err)) throw err
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    if (seq !== loadSeq) throw err
+    return await plugin.request('joycraft.snapshot', input, { timeoutMs: 10_000 })
+  }
+}
+
+async function loadWorkspace(
+  options: { watch?: boolean; workspaceId?: string | null } = {}
+): Promise<void> {
   const seq = ++loadSeq
   set(refreshingAtom, true)
   set(errorAtom, null)
   try {
-    const fast = await plugin.request('joycraft.snapshot', { watch: options.watch ?? true })
+    const reqInput: { watch: boolean; workspaceId?: string | null } = {
+      watch: options.watch ?? true
+    }
+    if (options.workspaceId !== undefined) {
+      reqInput.workspaceId = options.workspaceId
+    }
+    const fast = await requestSnapshotWithRetry(reqInput, seq)
     if (seq !== loadSeq) return
     set(snapshotAtom, fast)
     set(loadingAtom, false)
@@ -190,10 +223,27 @@ async function runCleanup(): Promise<void> {
 }
 
 export function setup(ctx: PanelContext): () => void {
+  let observedWorkspaceId: string | null | undefined = undefined
+
   ctx.subscriptions.push(
+    on('workspace.changed', (payload) => {
+      const nextId = payload.context?.workspaceId ?? null
+      if (observedWorkspaceId === undefined) {
+        observedWorkspaceId = nextId
+        const currentId = read(snapshotAtom)?.workspaceId
+        if (currentId === undefined || currentId === nextId) return
+      }
+      if (nextId === observedWorkspaceId) return
+      observedWorkspaceId = nextId
+      set(cleanupAtom, null)
+      set(artifactMessageAtom, null)
+      set(startingArtifactAtom, null)
+      void loadWorkspace({ watch: true, workspaceId: nextId })
+    }),
     plugin.on('joycraft.updated', (next) => {
       loadSeq += 1
       const prevId = read(snapshotAtom)?.workspaceId
+      observedWorkspaceId = next.workspaceId
       set(snapshotAtom, next)
       set(loadingAtom, false)
       set(refreshingAtom, false)
@@ -804,12 +854,7 @@ export default function JoycraftPanel() {
   return (
     <Stack gap="sm">
       <Row justify="between" align="center" gap="xs">
-        <Row gap="xs" align="center">
-          <Heading level={2}>Joycraft</Heading>
-          {snap ? (
-            <Badge tone={workspaceBadgeTone(snap.statusKind)}>{snap.statusLabel}</Badge>
-          ) : null}
-        </Row>
+        <Heading level={2}>Joycraft</Heading>
         <IconButton
           icon="refresh"
           label="Refresh Joycraft status"
@@ -819,6 +864,12 @@ export default function JoycraftPanel() {
           onPress={() => void loadWorkspace({ watch: true })}
         />
       </Row>
+
+      {snap ? (
+        <Row gap="xs" align="center" wrap>
+          <Badge tone={workspaceBadgeTone(snap.statusKind)}>{snap.statusLabel}</Badge>
+        </Row>
+      ) : null}
 
       {snap?.workspaceName ? (
         <Text size="xs" muted truncate>
