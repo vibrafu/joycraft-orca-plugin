@@ -1,20 +1,42 @@
 # joycraft-orca-plugin
 
-Read [AGENTS.md](../../AGENTS.md) for standing project rules; do not implicitly edit `AGENTS.md`, and write Joycraft agent-only context under `docs/context/`.
+Standalone Orca desktop plugin (`joycraft-orca`) for inspecting Joycraft workspaces from Orca's sidebar.
+
+Read [AGENTS.md](../../AGENTS.md) for standing rules. Keep Joycraft agent context under `docs/context/`.
 
 ## Vision
 
-Standalone Orca desktop plugin (`joycraft-orca`) that lets developers inspect Joycraft workspaces (active features, open decisions, spec queue progress, archived features, `AGENTS.md` Context Map links, and workspace health) and launch Joycraft's own decision/document artifact pages from Orca's sidebar.
+Inspect Joycraft workspaces without leaving Orca:
+- Active features, open decisions, and spec queues
+- Archived features
+- `AGENTS.md` Context Map links
+- Workspace health and doc cleanup
+- One-click Joycraft decision and document pages
 
-## How it works
+## Architecture
 
-- Manifest: [orca-plugin.json](../../orca-plugin.json) (`manifestVersion: 2`, `execution: "trusted-worker"`, `capabilities: ["workspace:read", "workspace:write"]`, rounded-square `JC` stroke icon).
-- Worker & loaders: [src/worker.ts](../../src/worker.ts), [src/joycraft.ts](../../src/joycraft.ts) (fast direct reads + async Joycraft CLI enrichment), and [src/artifact-server.ts](../../src/artifact-server.ts) (manages `cli.mjs serve` child processes with `SIGKILL` shutdown cleanup).
-- UI & checks: [src/panel.tsx](../../src/panel.tsx) (3-tab native Orca components panel) and [src/panel.check.ts](../../src/panel.check.ts) (5 check scenarios).
+- **Manifest:** [orca-plugin.json](../../orca-plugin.json)
+  - `manifestVersion: 2`, `execution: "trusted-worker"`
+  - Minimal capabilities: `workspace:read`, `workspace:write`
+  - Custom `JC` stroke icon
+- **Worker & loaders:**
+  - [src/worker.ts](../../src/worker.ts) — Panel RPC handlers, `workspace.changed` listener, debounced file watcher
+  - [src/joycraft.ts](../../src/joycraft.ts) — Fast direct filesystem reads plus async Joycraft CLI enrichment
+  - [src/artifact-server.ts](../../src/artifact-server.ts) — Manages `cli.mjs serve` child processes with `SIGKILL` shutdown cleanup
+- **UI & verification:**
+  - [src/panel.tsx](../../src/panel.tsx) — Three-tab native Orca components panel
+  - [src/panel.check.ts](../../src/panel.check.ts) — Five headless render check scenarios
 
-Run and look: `orca plugin dev load . --json` then open the **Joycraft** (`JC`) panel in Orca's right sidebar.
+## Run and look
+
+```sh
+orca plugin dev load . --json
+```
+
+Open the **Joycraft** (`JC`) panel in Orca's right sidebar.
 
 ## Non-goals
 
-- Competing decision or spec storage outside `brief.md` and `.joycraft-spec-queue.json`.
-- Modifying `.joycraft/` runtime files or silently triggering `update-check.mjs check` snooze writes.
+- Competing decision or spec storage outside `brief.md` and `.joycraft-spec-queue.json`
+- Modifying `.joycraft/` runtime files
+- Triggering `update-check.mjs check` snooze writes passively

@@ -156,71 +156,91 @@ decisions: [
 > we will be creating two plugins to start: openspec-orca, and joycraft-orca.
 > /orchestration spawn subagents to research both of these and create a joycraft feature for each.
 
-Build the `joycraft-orca` Orca desktop plugin in this standalone repository ([`orca-plugin.json`](../../../orca-plugin.json)) so a developer working in Orca can inspect Joycraft feature briefs, open decisions, spec queue progress, and `AGENTS.md` Context Map pages, open Markdown files in one click, and launch Joycraft's own artifact pages without leaving their workflow.
+Build the standalone `joycraft-orca` Orca desktop plugin ([`orca-plugin.json`](../../../orca-plugin.json)):
+- Inspect active Joycraft features, open decisions, spec queues, archives, Context Map links, and workspace health
+- Open briefs, specs, and context docs in Orca editor tabs with one click
+- Launch Joycraft's own decision and document pages without leaving Orca
 
 ## Context and authorization
 
-- Research report: [`docs/research/joycraft-orca.md`](../../research/joycraft-orca.md) (primary-source audit of Orca `1.4.311` plugin authoring APIs and Joycraft `1.14.3` runtime scripts and contracts).
-- Repository layout: standalone Orca plugin repository with `orca-plugin.json` at root (per [`docs/context/project.md`](../../context/project.md)).
-- Authoritative Joycraft contracts and rules preserved by this plugin:
-  - [`joycraft.yaml`](../../../joycraft.yaml) (`paths.features`, `paths.archive`, `paths.context`)
-  - [`.joycraft/contracts/types.d.ts`](../../../.joycraft/contracts/types.d.ts) (`DecisionStatus`, `SpecStatus`, `SpecQueue`, `QueueSpec`)
-  - [`.joycraft/references/workflow.md`](../../../.joycraft/references/workflow.md) (`brief.md` frontmatter `decisions:` is the sole decision-state authority; `.joycraft-spec-queue.json` is the sole spec-status authority)
-  - [`.joycraft/references/artifacts.md`](../../../.joycraft/references/artifacts.md) (all decision and rendered document pages come from `.joycraft/runtime/artifacts/cli.mjs`)
-- Current authorization: all four open decisions were clarified by Dave on the Joycraft decision page, and implementation + local Orca loading are authorized.
+- **Research:** [`docs/research/joycraft-orca.md`](../../research/joycraft-orca.md)
+- **Project overview:** [`docs/context/project.md`](../../context/project.md)
+- **Joycraft contracts preserved:**
+  - [`joycraft.yaml`](../../../joycraft.yaml) — `paths.features`, `paths.archive`, `paths.context`
+  - [`.joycraft/contracts/types.d.ts`](../../../.joycraft/contracts/types.d.ts) — `DecisionStatus`, `SpecStatus`, `SpecQueue`, `QueueSpec`
+  - [`.joycraft/references/workflow.md`](../../../.joycraft/references/workflow.md) — `brief.md` owns decisions; `.joycraft-spec-queue.json` owns spec statuses
+  - [`.joycraft/references/artifacts.md`](../../../.joycraft/references/artifacts.md) — All decision and rendered doc pages come from `.joycraft/runtime/artifacts/cli.mjs`
+- **Authorization:** All four brief decisions are clarified and implementation is complete.
 
 ## Goals
 
-### Main workspace and feature status display
+### Workspace and feature status precedence
 
-- **Done when** the sidebar shows one unambiguous main status for the workspace and one unambiguous main status for each feature row when inputs disagree, using strict precedence with exact counts covered and no gaps:
-  - Workspace level: `Not a Joycraft workspace` (no `.joycraft/` folder) > `Remote workspace not supported` (`hostId` is `ssh:...` or `runtime:...`) > `Config error` (invalid `joycraft.yaml`) > `Active Joycraft workspace` (naming total active features across `paths.features`).
-  - Per-feature row level: `Error` (unreadable `brief.md` decisions frontmatter or invalid `.joycraft-spec-queue.json`) > `Drift` (queue status disagrees with spec frontmatter on N specs) > `Blocked` (N open decisions blocking work) > `In review` (N specs in `in-review`) > `In progress` (M of N specs done, remaining `todo`) > `Ready to archive` (all N specs done, 0 open decisions) > `Brief only` (valid `brief.md`, no spec queue file yet).
-  - Every other detail on a feature row (decision counts for `open`/`clarified`/`backlogged`/`assigned`, spec counts for `done`/`in-review`/`todo`, and relative last-edited timestamp) supports that single primary status without contradicting it.
+- **Done when** workspace status uses strict precedence:
+  - `Not a Joycraft project` (no `.joycraft/` folder)
+  - `Remote workspace not supported` (`ssh:*`, `runtime:*`, or WSL UNC path)
+  - `Config error` (invalid `joycraft.yaml`)
+  - `Active Joycraft workspace` (active feature count across `paths.features`)
+- **Done when** each feature row shows one primary status in strict precedence:
+  - `Error` (malformed brief frontmatter or invalid spec queue)
+  - `Drift` (queue status disagrees with spec frontmatter)
+  - `Blocked` (open decisions blocking work)
+  - `In review` (specs in `in-review`)
+  - `In progress` (specs done vs. remaining `todo`)
+  - `Ready to archive` (all specs done, zero open decisions)
+  - `Brief only` (valid `brief.md`, no spec queue yet)
+- **Done when** supporting counts and timestamps never contradict the primary badge.
 
-### Feature list, spec drill-down, and one-click file opening
+### Feature list, spec drill-down, and file opening
 
-- **Done when** active features under configured `paths.features` (respecting custom paths in `joycraft.yaml`) list their slug, primary status, decision counts (`open`, `clarified`, `backlogged`, `assigned`), spec queue progress (`done`, `in-review`, `todo`), and last-edited timestamp (`RelativeTime`).
-- **Done when** clicking `brief.md` or any spec `.md` file inside an expanded feature opens that file in an Orca editor tab via `editor.open({ workspaceId, path })`.
-- **Done when** missing or absent optional inputs (no `joycraft.yaml`, empty `paths.features`, a brief with `decisions: []`, or a feature folder without `specs/.joycraft-spec-queue.json`) render clear states without throwing or crashing the panel.
+- **Done when** active features under `paths.features` show slug, primary status, decision counts, spec progress, and last-edited time.
+- **Done when** clicking `brief.md` or any spec `.md` opens it in an Orca editor tab.
+- **Done when** missing optional inputs (no `joycraft.yaml`, empty `paths.features`, `decisions: []`, or missing queue) render cleanly without errors.
 
 ### Context Map navigation
 
-- **Done when** the Context tab parses `AGENTS.md`'s `## Context Map` table rows (`Read when` + target path), lists `AGENTS.md`, `joycraft.yaml`, and every mapped project document, opens existing documents via `editor.open`, and flags missing link targets instead of silently failing.
+- **Done when** the Context tab lists `AGENTS.md`, `joycraft.yaml`, and every parsed `## Context Map` row.
+- **Done when** existing files open in Orca and broken targets show a clear warning.
 
-### Artifact page launch, data loading, health/archive, and refresh behavior
+### Artifacts, data loading, health, and verification
 
-- **Done when** artifact page launching preserves Joycraft's artifact engine (`cli.mjs serve`) and never creates a competing answer store or custom HTML decision page, matching the settled `artifact-launch` decision.
-- **Done when** data loading follows the settled `data-loading` decision, never mutates project files on passive refresh, and never silently snoozes `update-check.mjs` notices.
-- **Done when** Health/Archive scope and refresh/status-bar behavior match the settled `v1-health-and-archive` and `refresh-and-status-bar` decisions.
-- **Done when** `orca plugin validate`, `orca plugin check` (with panel scenarios for empty, active, disagreement/drift, remote-host, and error states), and `orca plugin test` all pass in `packages/joycraft-orca-plugin/`.
+- **Done when** decision and doc pages launch via Joycraft's `cli.mjs serve` with no custom HTML form or competing answer store.
+- **Done when** passive refreshes never mutate project files or trigger `update-check.mjs check` snooze writes.
+- **Done when** `orca plugin validate`, `orca plugin check`, and `orca plugin test` all pass.
 
-## Agent work and pending choices
+## Settled decisions
 
-- **Completed:** Primary-source research of Orca plugin authoring APIs (`1.4.311`, Host API `1.10`) and Joycraft's local runtime and contracts (`1.14.3`), captured in [`docs/research/joycraft-orca.md`](../../research/joycraft-orca.md), plus all four brief decisions clarified.
-- **Authorized now:** Decompose into Joycraft specs, implement `packages/joycraft-orca-plugin/` (`orca-plugin.json`, `src/protocol.ts`, `src/worker.ts`, `src/panel.tsx`, `src/panel.check.ts`, tests), verify with `orca plugin validate`, `orca plugin check`, `orca plugin test`, and `orca plugin shot`, and load locally into Orca (`orca plugin dev load`).
-- **Pending choices:** None.
+### v1-health-and-archive
 
-## v1-health-and-archive
+**Decision:** `include-health-and-archive`
+- **Features tab:** Active features plus collapsible read-only Archive section
+- **Context tab:** `AGENTS.md`, `joycraft.yaml`, and Context Map links
+- **Health tab:** `wiring.mjs` status, read-only version/update cache, on-demand `cleanup.mjs` check
 
-Clarified (`include-health-and-archive`): Ship three tabs in v1 — `Features` (active features under `paths.features` plus a collapsible `Archive` section under `paths.archive`), `Context` (`AGENTS.md` Context Map rows + `AGENTS.md` + `joycraft.yaml`), and `Health` (`wiring.mjs` status, read-only `.joycraft/installation.json` + `.joycraft/local/update-check.json` version/update status, and an on-demand `cleanup.mjs` doc-cleanup check button).
+### artifact-launch
 
-## artifact-launch
+**Decision:** `worker-managed-browser`
+- Worker spawns `node .joycraft/runtime/artifacts/cli.mjs serve` (`--brief` or `--doc`) and tracks the child PID
+- Panel opens the `127.0.0.1` URL via `shell.openExternal` with a copyable URL fallback and Stop button
+- Stops servers on Stop click, workspace switch, or worker `deactivate()`
+- Does not request `terminal:send`
 
-Clarified (`worker-managed-browser`): The plugin worker spawns `node .joycraft/runtime/artifacts/cli.mjs serve --brief <path>` (or `--doc <path>`), parses `Artifact: http://127.0.0.1:<port>` from stdout, tracks the child PID (one active server per brief, stopped on panel Stop click, workspace switch, or worker `deactivate()`), and returns the URL so the panel opens it via `shell.openExternal(url)` on user press with a copyable URL fallback. Do not request `terminal:send`.
+### data-loading
 
-## data-loading
+**Decision:** `hybrid`
+- Fast direct reads in the worker for `joycraft.yaml`, `brief.md`, queues, file `mtime`, and `AGENTS.md`
+- Async CLI enrichment via `config.mjs`, `status.mjs` (handling exit `0` and `2`), `wiring.mjs`, and on-demand `cleanup.mjs`
+- Never mutates files or invokes `update-check.mjs check` passively
 
-Clarified (`hybrid`): Read `joycraft.yaml` paths, `brief.md` frontmatter `decisions:` counts, `.joycraft-spec-queue.json` statuses, file `mtime`, and `AGENTS.md` Context Map directly in the Node worker for instant initial render, and enrich asynchronously with `config.mjs`, `status.mjs` (parsing stdout on both exit `0` and exit `2`), `wiring.mjs`, and on-demand `cleanup.mjs`. Never mutate project files or invoke `update-check.mjs check` passively.
+### refresh-and-status-bar
 
-## refresh-and-status-bar
-
-Clarified (`panel-watch-no-statusbar`): Refresh on panel open, `workspace.changed`, manual Refresh button, and debounced local `fs.watch` while the panel is visible. Omit `contributes.statusBarItems` in v1 so the worker stops automatically when idle.
+**Decision:** `panel-watch-no-statusbar`
+- Refreshes on panel open, workspace switch, manual Refresh, and debounced `fs.watch` while the panel is open
+- Omits status bar items so Orca stops the worker when idle
 
 ## Scope and limits
 
-- **No competing decision or spec store:** The plugin reads `brief.md` and `.joycraft-spec-queue.json`; only Joycraft's own artifact engine writes decision answers, and only Joycraft's runtime/workflow mutates spec statuses.
-- **No modifications to `.joycraft/`:** The plugin consumes Joycraft's existing files and CLI helpers as installed in any target repository.
-- **Desktop local workspaces first:** Direct filesystem reads and local Joycraft CLI execution apply to local workspaces (`hostId === 'local' || hostId === null`). Remote SSH and runtime workspaces display an explicit unsupported-host message rather than failing unpredictably.
-- **Read-only by default:** Passive panel loading and refreshing never run `status.mjs --fix`, never move/archive files, and never invoke `update-check.mjs check` (which writes a 7-day snooze to `.joycraft/local/preferences.json`).
-- **Package isolation:** All plugin code, dependencies, and tests live strictly inside `packages/joycraft-orca-plugin/` with no root workspace coupling.
+- **No competing stores:** Only Joycraft writes decision answers and spec statuses
+- **No `.joycraft/` edits:** Consumes Joycraft's installed files and CLI scripts as-is
+- **Local desktop only:** Remote SSH, runtime, and WSL UNC workspaces show an explicit unsupported notice
+- **Read-only by default:** Never runs `status.mjs --fix`, archives files, or writes update snoozes passively
