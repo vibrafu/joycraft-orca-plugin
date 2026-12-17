@@ -17,6 +17,8 @@ type WorkerState = {
   artifactManager: ArtifactServerManager
   currentWorkspaceId: string | null
   currentWorkspaceRoot: string | null
+  panelOpen: boolean
+  watchEnabled: boolean
   watchers: FSWatcher[]
   watchedRoot: string | null
   debounceTimer: ReturnType<typeof setTimeout> | null
@@ -188,8 +190,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   if (state) deactivate()
 
   const artifactManager = new ArtifactServerManager({
-    onChange: (activeServers) => {
+    onChange: () => {
       if (state && state.orca === orca) {
+        const activeServers = state.currentWorkspaceRoot
+          ? state.artifactManager.list(state.currentWorkspaceRoot)
+          : state.artifactManager.list()
         orca.panels.post('joycraft.servers', { activeServers })
       }
     }
@@ -200,6 +205,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     artifactManager,
     currentWorkspaceId: null,
     currentWorkspaceRoot: null,
+    panelOpen: false,
+    watchEnabled: false,
     watchers: [],
     watchedRoot: null,
     debounceTimer: null,
@@ -217,37 +224,54 @@ export default function activate(orca: OrcaWorkerApi): void {
       const prevRoot = s.currentWorkspaceRoot
       s.currentWorkspaceId = nextId
       stopWatchers(s)
+      if (s.refreshAbort) {
+        s.refreshAbort.abort()
+        s.refreshAbort = null
+      }
       if (prevRoot) {
         s.artifactManager.stopForWorkspace(prevRoot)
       }
 
+      if (!s.panelOpen) {
+        s.currentWorkspaceRoot = null
+        return
+      }
+
+      const controller = new AbortController()
+      s.refreshAbort = controller
+
       try {
         const target = await resolveWorkspaceTarget(orca, nextId)
-        if (state !== s) return
+        if (controller.signal.aborted || state !== s) return
         s.currentWorkspaceRoot = target.workspacePath
         const fast = await scanWorkspaceFast(
           target,
           target.workspacePath ? s.artifactManager.list(target.workspacePath) : []
         )
-        if (state !== s) return
+        if (controller.signal.aborted || state !== s) return
         orca.panels.post('joycraft.updated', fast)
 
         if (fast.statusKind === 'active' && fast.workspacePath) {
-          startWatchers(s, fast.workspacePath, fast.paths)
+          if (s.watchEnabled) {
+            startWatchers(s, fast.workspacePath, fast.paths)
+          }
           if (fast.health.runtimeAvailable) {
-            const enriched = await enrichWorkspaceWithCli(fast)
-            if (state !== s || s.currentWorkspaceId !== nextId) return
+            const enriched = await enrichWorkspaceWithCli(fast, { signal: controller.signal })
+            if (controller.signal.aborted || state !== s || s.currentWorkspaceId !== nextId) return
             orca.panels.post('joycraft.updated', enriched)
           }
         }
       } catch (err) {
-        orca.log(`workspace.changed scan failed: ${err instanceof Error ? err.message : String(err)}`)
+        if (!controller.signal.aborted) {
+          orca.log(`workspace.changed scan failed: ${err instanceof Error ? err.message : String(err)}`)
+        }
       }
     })
   )
 
   s.disposables.push(
     orca.panels.handle('joycraft.snapshot', async (input) => {
+      s.panelOpen = true
       const target = await resolveWorkspaceTarget(orca)
       const switched =
         s.currentWorkspaceId !== null && s.currentWorkspaceId !== target.workspaceId
@@ -263,9 +287,15 @@ export default function activate(orca: OrcaWorkerApi): void {
         : []
       const snapshot: WorkspaceSnapshot = await scanWorkspaceFast(target, servers)
 
-      if (input?.watch === true && snapshot.statusKind === 'active' && snapshot.workspacePath) {
-        startWatchers(s, snapshot.workspacePath, snapshot.paths)
+      if (input?.watch === true) {
+        s.watchEnabled = true
+        if (snapshot.statusKind === 'active' && snapshot.workspacePath) {
+          startWatchers(s, snapshot.workspacePath, snapshot.paths)
+        } else {
+          stopWatchers(s)
+        }
       } else if (input?.watch === false) {
+        s.watchEnabled = false
         stopWatchers(s)
       }
 
@@ -356,6 +386,12 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   s.disposables.push(
     orca.panels.handle('joycraft.watch.stop', async () => {
+      s.panelOpen = false
+      s.watchEnabled = false
+      if (s.refreshAbort) {
+        s.refreshAbort.abort()
+        s.refreshAbort = null
+      }
       stopWatchers(s)
       return { ok: true }
     })

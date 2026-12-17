@@ -148,3 +148,132 @@ test('reports remote workspace as unsupported and reacts to workspace.changed', 
   assert.equal(latest.statusKind, 'active')
   assert.deepEqual(activeWorker.refusals, [])
 })
+
+test('watch.stop prevents workspace.changed from scanning or posting while panel is closed', async () => {
+  const rootA = createJoycraftFixture()
+  const rootB = createJoycraftFixture()
+  const host = mockHost({
+    capabilities: ['workspace:read', 'workspace:write'],
+    results: {
+      'workspace.readContext': {
+        workspaceId: 'ws-a',
+        branch: 'main',
+        displayName: 'repo-a',
+        terminals: []
+      },
+      'workspace.list': {
+        workspaces: [
+          { id: 'ws-a', kind: 'folder', name: 'repo-a', path: rootA, branch: 'main', hostId: 'local' },
+          { id: 'ws-b', kind: 'folder', name: 'repo-b', path: rootB, branch: 'main', hostId: 'local' }
+        ],
+        truncated: false
+      }
+    }
+  })
+
+  activeWorker = await mountWorker(workerMain, { host })
+  await activeWorker.request('joycraft.snapshot', { watch: true })
+  const stopRes = await activeWorker.request('joycraft.watch.stop', { reason: 'panel-closed' })
+  assert.equal(stopRes.ok, true)
+
+  const postsBefore = activeWorker.posts.filter((p) => p.event === 'joycraft.updated').length
+  await activeWorker.emit('workspace.changed', {
+    context: { workspaceId: 'ws-b', branch: 'main', displayName: 'repo-b', terminals: [] }
+  })
+  const postsAfter = activeWorker.posts.filter((p) => p.event === 'joycraft.updated').length
+  assert.equal(postsAfter, postsBefore)
+  assert.deepEqual(activeWorker.refusals, [])
+})
+
+test('artifact start/stop, enrich, runCleanup, remote rejection, and workspace-switch server cleanup', async () => {
+  const rootA = createJoycraftFixture()
+  const rootB = createJoycraftFixture()
+  mkdirSync(path.join(rootA, '.joycraft/runtime/artifacts'), { recursive: true })
+  writeFileSync(
+    path.join(rootA, '.joycraft/runtime/artifacts/cli.mjs'),
+    `process.stdout.write('Artifact: http://127.0.0.1:42999\\n')\nconst t = setInterval(() => {}, 1000)\nprocess.on('SIGTERM', () => { clearInterval(t); process.exit(0) })\n`
+  )
+  writeFileSync(
+    path.join(rootA, '.joycraft/runtime/config.mjs'),
+    `console.log(JSON.stringify({ source: 'defaults', paths: { features: 'docs/features', archive: 'docs/archive', context: 'docs/context' } }))\n`
+  )
+  writeFileSync(
+    path.join(rootA, '.joycraft/runtime/status.mjs'),
+    `console.log(JSON.stringify({ features: [], drift: [], problems: [], questions: [] }))\n`
+  )
+  writeFileSync(
+    path.join(rootA, '.joycraft/runtime/wiring.mjs'),
+    `console.log(JSON.stringify({ wired: true, findings: [], advice: [] }))\n`
+  )
+  writeFileSync(
+    path.join(rootA, '.joycraft/runtime/cleanup.mjs'),
+    `console.log(JSON.stringify({ counts: {}, findings: [], skipped: [] }))\n`
+  )
+
+  const host = mockHost({
+    capabilities: ['workspace:read', 'workspace:write'],
+    results: {
+      'workspace.readContext': {
+        workspaceId: 'ws-a',
+        branch: 'main',
+        displayName: 'repo-a',
+        terminals: []
+      },
+      'workspace.list': {
+        workspaces: [
+          { id: 'ws-a', kind: 'folder', name: 'repo-a', path: rootA, branch: 'main', hostId: 'local' },
+          { id: 'ws-b', kind: 'folder', name: 'repo-b', path: rootB, branch: 'main', hostId: 'local' },
+          { id: 'ws-ssh', kind: 'folder', name: 'remote', path: '/srv/app', branch: 'main', hostId: 'ssh:box' }
+        ],
+        truncated: false
+      }
+    }
+  })
+
+  activeWorker = await mountWorker(workerMain, { host })
+  await activeWorker.request('joycraft.snapshot', { watch: false })
+
+  const enriched = await activeWorker.request('joycraft.enrich', { workspaceId: 'ws-a' })
+  assert.equal(enriched.enriched, true)
+  assert.equal(enriched.health.wiringStatus, 'wired')
+
+  const cleanup = await activeWorker.request('joycraft.runCleanup', { workspaceId: 'ws-a' })
+  assert.equal(cleanup.status, 'ok')
+  assert.equal(cleanup.exitCode, 0)
+
+  const remoteCleanup = await activeWorker.request('joycraft.runCleanup', { workspaceId: 'ws-ssh' })
+  assert.equal(remoteCleanup.status, 'error')
+  assert.match(remoteCleanup.error ?? '', /local Joycraft workspace/i)
+
+  await assert.rejects(
+    () =>
+      activeWorker!.request('joycraft.artifact.start', {
+        workspaceId: 'ws-ssh',
+        mode: 'brief',
+        path: 'docs/features/demo/brief.md'
+      }),
+    /local desktop workspace/i
+  )
+
+  const started = await activeWorker.request('joycraft.artifact.start', {
+    workspaceId: 'ws-a',
+    mode: 'brief',
+    path: 'docs/features/demo/brief.md',
+    label: 'demo'
+  })
+  assert.equal(started.server.url, 'http://127.0.0.1:42999')
+  assert.equal(started.activeServers.length, 1)
+
+  // Switching workspaces stops previous workspace's artifact server automatically
+  await activeWorker.emit('workspace.changed', {
+    context: { workspaceId: 'ws-b', branch: 'main', displayName: 'repo-b', terminals: [] }
+  })
+  const serverPosts = activeWorker.posts.filter((p) => p.event === 'joycraft.servers')
+  const latestServers = serverPosts.at(-1)?.payload as { activeServers: unknown[] } | undefined
+  assert.ok(latestServers)
+  assert.equal(latestServers.activeServers.length, 0)
+
+  const stopRes = await activeWorker.request('joycraft.artifact.stop', {})
+  assert.equal(stopRes.stopped, false)
+  assert.deepEqual(activeWorker.refusals, [])
+})

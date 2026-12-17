@@ -222,3 +222,153 @@ test('renders Config error callout with Open joycraft.yaml action', async () => 
   assert.deepEqual(panel.warnings, [])
   assert.deepEqual(panel.refusals, [])
 })
+
+test('shows fallback notice when shell.openExternal is cancelled and clears Starting state on artifact failure', async () => {
+  let shouldFailStart = true
+  const host = mockHost({
+    capabilities: ['workspace:read', 'workspace:write'],
+    results: {
+      'shell.openExternal': { opened: false, reason: 'cancelled' }
+    },
+    requests: {
+      'joycraft.snapshot': () => sampleActiveSnapshot(),
+      'joycraft.artifact.start': () => {
+        if (shouldFailStart) {
+          shouldFailStart = false
+          throw new Error('cli.mjs crashed')
+        }
+        const server: ActiveArtifactServer = {
+          targetKey: '/repo::brief::docs/features/joycraft-orca/brief.md',
+          mode: 'brief',
+          targetPath: 'docs/features/joycraft-orca/brief.md',
+          label: 'joycraft-orca',
+          url: 'http://127.0.0.1:45679',
+          pid: 999,
+          startedAt: 1765868400000
+        }
+        return { server, activeServers: [server] }
+      },
+      'joycraft.watch.stop': { ok: true }
+    }
+  })
+
+  panel = await mount(panelModule, { host, persisted: { plugin: { activeTab: 'features' } } })
+
+  // Failure clears Starting... and renders error notice
+  await panel.press({ role: 'button', text: 'Open decisions' })
+  assert.ok(panel.find({ type: 'Callout', text: /cli\.mjs crashed/ }))
+  assert.ok(panel.find({ role: 'button', text: 'Open decisions' }))
+
+  // Retry succeeds; declined openExternal still renders copyable URL and browser notice
+  await panel.press({ role: 'button', text: 'Open decisions' })
+  assert.ok(panel.find({ type: 'Code', text: 'http://127.0.0.1:45679' }))
+  assert.ok(panel.find({ type: 'Callout', text: /cancelled/i }))
+  assert.deepEqual(panel.errors, [])
+  assert.deepEqual(panel.warnings, [])
+  assert.deepEqual(panel.refusals, [])
+})
+
+test('handles enrichment error gracefully and ignores stale loadWorkspace after joycraft.updated', async () => {
+  let resolveEnrich!: (snap: WorkspaceSnapshot) => void
+  let snapshotCalls = 0
+
+  const initialSnap: WorkspaceSnapshot = {
+    ...sampleActiveSnapshot(),
+    workspaceId: 'ws-old',
+    workspaceName: 'old-repo',
+    enriched: true
+  }
+  const secondFast: WorkspaceSnapshot = {
+    ...sampleActiveSnapshot(),
+    workspaceId: 'ws-old',
+    workspaceName: 'old-repo',
+    enriched: false
+  }
+  const secondWorkspace: WorkspaceSnapshot = {
+    ...sampleActiveSnapshot(),
+    workspaceId: 'ws-new',
+    workspaceName: 'new-repo',
+    enriched: true
+  }
+
+  const host = mockHost({
+    capabilities: ['workspace:read', 'workspace:write'],
+    requests: {
+      'joycraft.snapshot': () => {
+        snapshotCalls += 1
+        return snapshotCalls === 1 ? initialSnap : secondFast
+      },
+      'joycraft.enrich': () =>
+        new Promise<WorkspaceSnapshot>((resolve) => {
+          resolveEnrich = resolve
+        }),
+      'joycraft.watch.stop': { ok: true }
+    }
+  })
+
+  panel = await mount(panelModule, { host, persisted: { plugin: { activeTab: 'features' } } })
+  assert.ok(panel.find({ type: 'Text', text: /old-repo/ }))
+
+  // Trigger a refresh whose joycraft.enrich stays pending while a workspace switch arrives
+  const refreshPress = panel.press({ type: 'IconButton' })
+  // Wait for joycraft.snapshot to finish and joycraft.enrich to be called
+  while (!resolveEnrich) {
+    await new Promise((r) => setTimeout(r, 5))
+  }
+  const postPromise = panel.post('joycraft.updated', secondWorkspace)
+
+  // Resolving stale enrichment from ws-old must not overwrite ws-new
+  resolveEnrich({ ...secondFast, enriched: true })
+  await Promise.all([postPromise, refreshPress])
+  assert.ok(panel.find({ type: 'Text', text: /new-repo/ }))
+  assert.equal(panel.find({ type: 'Text', text: /old-repo/ }), null)
+  assert.deepEqual(panel.errors, [])
+  assert.deepEqual(panel.warnings, [])
+  assert.deepEqual(panel.refusals, [])
+})
+
+test('renders enrichment failure banner without losing fast snapshot and renders not-joycraft / remote states', async () => {
+  const host = mockHost({
+    capabilities: ['workspace:read', 'workspace:write'],
+    requests: {
+      'joycraft.snapshot': () => ({
+        ...sampleActiveSnapshot(),
+        enriched: false
+      }),
+      'joycraft.enrich': () => {
+        throw new Error('status.mjs timed out')
+      },
+      'joycraft.watch.stop': { ok: true }
+    }
+  })
+
+  panel = await mount(panelModule, { host, persisted: { plugin: { activeTab: 'features' } } })
+  assert.ok(panel.find({ type: 'Badge', text: 'Blocked (1 open)' }))
+  assert.ok(panel.find({ type: 'Callout', text: /status\.mjs timed out/ }))
+
+  await panel.post('joycraft.updated', {
+    ...sampleActiveSnapshot(),
+    statusKind: 'not-joycraft',
+    statusLabel: 'Not a Joycraft workspace',
+    statusDetail: 'No .joycraft folder or joycraft.yaml found.',
+    features: [],
+    archived: []
+  })
+  assert.ok(panel.find({ type: 'Badge', text: 'Not a Joycraft workspace' }))
+
+  await panel.post('joycraft.updated', {
+    ...sampleActiveSnapshot(),
+    workspaceId: 'ws-remote',
+    workspaceName: 'prod-ssh',
+    hostId: 'ssh:prod',
+    statusKind: 'remote-unsupported',
+    statusLabel: 'Remote workspace',
+    statusDetail: 'Joycraft inspection requires a local workspace.',
+    features: [],
+    archived: []
+  })
+  assert.ok(panel.find({ type: 'Badge', text: 'Remote workspace' }))
+  assert.deepEqual(panel.errors, [])
+  assert.deepEqual(panel.warnings, [])
+  assert.deepEqual(panel.refusals, [])
+})

@@ -5,10 +5,24 @@
   "version": "0.1.0",
   "description": "Inspect Joycraft feature briefs, open decisions, spec queues, Context Map links, and workspace health in Orca.",
   "author": {
-    "name": "vibrafu"
+    "name": "vibrafu",
+    "url": "https://github.com/vibrafu"
   },
+  "homepage": "https://github.com/vibrafu/joycraft-orca-plugin",
   "repository": "https://github.com/vibrafu/joycraft-orca-plugin",
   "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Joycraft for Orca cover showing the JC badge, key features, and the live Orca sidebar panel inspecting a Joycraft workspace."
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-features.png",
+      "alt": "Live Joycraft for Orca sidebar panel with Features, Context, and Health tabs alongside the strict status precedence and worker-managed artifact server summary.",
+      "caption": "Features, Context Map, and Health tabs with strict single-status precedence and one-click Joycraft decision pages."
+    }
+  ],
   "engines": {
     "orca": ">=1.4.274"
   },

@@ -15,8 +15,8 @@ Run from the repository root (`orca` CLI; pass `ORCA_DISABLE_BUN_AOT_RUNTIME=1` 
 ## Rules
 
 - **Minimal permissions:** Keep `orca-plugin.json` capabilities minimal (`workspace:read`, `workspace:write`); never add `terminal:send` or status bar items without explicit approval.
-- **Writing style:** Use `wait-what-dm` and `caveman` for concise, clear technical documents.
-- **Questions and human review:** Use `questions-dm` in plain English with context, options, concrete examples, and trade-offs. Default to Joycraft's decision page (`.joycraft/preferences.json` sets `pacing: page`, `surface: artifact`), with one focused topic per card, 2–3 short plain-text sentences in context, 1 in why, and verbatim quotes or file/line references in details. Render read-only docs with `--doc` and decision pages with `--brief <brief> --view <view>` without `--doc`.
+- **Writing style:** Keep technical documentation concise, direct, and self-contained with enough context to understand the subject without relying on prior chat history.
+- **Questions and human review:** Ask design questions in plain English with context, options, concrete examples, and trade-offs. Default to Joycraft's decision page (`.joycraft/preferences.json` sets `pacing: page`, `surface: artifact`), with one focused topic per card, 2–3 short plain-text sentences in context, 1 in why, and verbatim quotes or file/line references in details. Render read-only docs with `--doc` and decision pages with `--brief <brief> --view <view>` without `--doc`.
 - **Joycraft documentation layout:** Keep Joycraft-owned working context flat under `docs/context/` (one focused file per topic; split subsections past ~15–20 lines, exempting hubs, glossaries, matrices, and briefs). Store active feature briefs and completed archives under the paths configured in `joycraft.yaml`.
 
 <!-- joycraft:managed -->

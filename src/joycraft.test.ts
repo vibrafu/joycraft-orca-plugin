@@ -8,12 +8,15 @@ import {
   emptySpecCounts,
   enrichWorkspaceWithCli,
   isLocalWorkspace,
+  isSemverNewer,
   parseBriefDecisions,
   parseContextMap,
   parseJoycraftYaml,
   parseSpecFrontmatterStatus,
   parseSpecQueue,
+  readUpdateInfo,
   runCleanupCheck,
+  runNodeScript,
   scanWorkspaceFast
 } from './joycraft.ts'
 
@@ -70,6 +73,32 @@ cleanup:
 
     const tabs = parseJoycraftYaml('paths:\n\tfeatures: docs/features\n')
     assert.equal(tabs.ok, false)
+
+    const withReviewAndQuotes = parseJoycraftYaml(`
+paths:
+  features: "work/features" # inline comment
+  archive: 'work/archive'
+review:
+  model: auto
+  escalateTo: inherit
+  highRiskPaths: ["src/auth/**"]
+`)
+    assert.equal(withReviewAndQuotes.ok, true)
+    if (withReviewAndQuotes.ok) {
+      assert.equal(withReviewAndQuotes.paths.features, 'work/features')
+      assert.equal(withReviewAndQuotes.paths.archive, 'work/archive')
+    }
+  })
+
+  test('isSemverNewer compares stable semver triples and ignores invalid/null versions', () => {
+    assert.equal(isSemverNewer('1.14.4', '1.14.3'), true)
+    assert.equal(isSemverNewer('1.15.0', '1.14.9'), true)
+    assert.equal(isSemverNewer('2.0.0', '1.99.99'), true)
+    assert.equal(isSemverNewer('1.14.3', '1.14.3'), false)
+    assert.equal(isSemverNewer('1.14.2', '1.14.3'), false)
+    assert.equal(isSemverNewer('1.14.4-rc.1', '1.14.3'), false)
+    assert.equal(isSemverNewer(null, '1.14.3'), false)
+    assert.equal(isSemverNewer('1.14.4', null), false)
   })
 
   test('parseBriefDecisions counts all statuses and flags malformed frontmatter', () => {
@@ -387,6 +416,36 @@ describe('workspace scan and CLI enrichment', () => {
     assert.equal(cleanup.exitCode, 2)
     assert.equal(cleanup.findings.length, 1)
     assert.equal(cleanup.findings[0].path, 'docs/context/a.md')
+  })
+
+  test('readUpdateInfo handles corrupt JSON and runNodeScript handles missing, aborted, and failing scripts', async () => {
+    const root = makeTempDir()
+    mkdirSync(path.join(root, '.joycraft/local'), { recursive: true })
+    writeFileSync(path.join(root, '.joycraft/installation.json'), '{not-json')
+    writeFileSync(path.join(root, '.joycraft/local/update-check.json'), '{also-bad')
+
+    const info = await readUpdateInfo(root)
+    assert.equal(info.installedVersion, null)
+    assert.equal(info.cachedLatestVersion, null)
+    assert.equal(info.updateAvailable, false)
+    assert.deepEqual(info.hosts, [])
+
+    const missing = await runNodeScript(root, '.joycraft/runtime/nope.mjs', [])
+    assert.match(missing.spawnError ?? '', /not found/i)
+
+    mkdirSync(path.join(root, '.joycraft/runtime'), { recursive: true })
+    writeFileSync(path.join(root, '.joycraft/runtime/fail.mjs'), 'process.stderr.write("boom\\n"); process.exit(1)\n')
+    const failed = await runNodeScript(root, '.joycraft/runtime/fail.mjs', [])
+    assert.equal(failed.exitCode, 1)
+    assert.match(failed.stderr, /boom/)
+
+    writeFileSync(path.join(root, '.joycraft/runtime/slow.mjs'), 'setTimeout(() => {}, 5000)\n')
+    const ac = new AbortController()
+    const running = runNodeScript(root, '.joycraft/runtime/slow.mjs', [], { signal: ac.signal })
+    ac.abort()
+    const aborted = await running
+    assert.equal(aborted.exitCode, null)
+    assert.ok(aborted.spawnError)
   })
 })
 

@@ -1,4 +1,5 @@
 .orca/
+.idea/
 node_modules/
 .DS_Store
 .joycraft/local/

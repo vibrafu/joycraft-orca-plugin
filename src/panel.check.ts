@@ -5,8 +5,8 @@ const NOW = 1765868400000
 
 const activeSnapshot: WorkspaceSnapshot = {
   workspaceId: 'ws-local',
-  workspaceName: 'orca-plugins',
-  workspacePath: '/workspace/orca-plugins',
+  workspaceName: 'demo-app',
+  workspacePath: '/workspace/demo-app',
   hostId: 'local',
   branch: 'main',
   statusKind: 'active',
@@ -72,9 +72,9 @@ const activeSnapshot: WorkspaceSnapshot = {
       lastModifiedAt: NOW - 120_000
     },
     {
-      slug: 'openspec-orca',
-      folder: 'docs/features/openspec-orca',
-      briefPath: 'docs/features/openspec-orca/brief.md',
+      slug: 'auth-refresh',
+      folder: 'docs/features/auth-refresh',
+      briefPath: 'docs/features/auth-refresh/brief.md',
       queuePath: null,
       statusKind: 'blocked',
       statusLabel: 'Blocked (2 open)',

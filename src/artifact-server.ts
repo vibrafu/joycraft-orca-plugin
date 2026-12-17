@@ -104,6 +104,7 @@ export class ArtifactServerManager {
       const timer = setTimeout(() => {
         fail(`Timed out waiting for Joycraft artifact server URL after ${startupTimeoutMs}ms.`)
       }, startupTimeoutMs)
+      timer.unref?.()
 
       const tryMatchUrl = (text: string) => {
         const match = ARTIFACT_URL_RE.exec(text)

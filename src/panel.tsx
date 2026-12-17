@@ -192,6 +192,7 @@ async function runCleanup(): Promise<void> {
 export function setup(ctx: PanelContext): () => void {
   ctx.subscriptions.push(
     plugin.on('joycraft.updated', (next) => {
+      loadSeq += 1
       const prevId = read(snapshotAtom)?.workspaceId
       set(snapshotAtom, next)
       set(loadingAtom, false)
